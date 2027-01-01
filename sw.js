@@ -1,5 +1,5 @@
-const version = "64f7e7a367341fb1";
-const files = ["/","/delta.js","/icon-192.png","/icon-512.png","/manifest.webmanifest","/pair.css","/pair.js","/reader.css","/reader.js","/relays.json","/rolldown-runtime.js","/scan.js","/secure.js","/stream.js","/terminal-engine.js"];
+const version = "bd7ef1186e03e5a0";
+const files = ["/","/capture-worklet.js","/delta.js","/engine.worker.js","/icon-192.png","/icon-512.png","/icon-maskable.png","/manifest.webmanifest","/pair.css","/pair.js","/reader.css","/reader.js","/relays.json","/rolldown-runtime.js","/scan.js","/secure.js","/stream.js","/terminal-engine.js","/use-translate.js","/voice.js"];
 const cacheName = "soviff-" + version;
 
 addEventListener("install", (event) => {
@@ -24,6 +24,62 @@ addEventListener("activate", (event) => {
             .map((name) => caches.delete(name)),
         ),
       ),
+  );
+});
+
+const ru = (self.navigator.language || "").startsWith("ru");
+const alerts = {
+  approval: ru
+    ? ["Агент ждёт разрешения", "Откройте чат, чтобы ответить."]
+    : ["Agent needs permission", "Open the chat to answer."],
+  question: ru
+    ? ["Агент задал вопрос", "Откройте чат, чтобы посмотреть."]
+    : ["Agent asked a question", "Open the chat to see it."],
+  completed: ru
+    ? ["Агент закончил", "Откройте чат, чтобы посмотреть результат."]
+    : ["Agent finished", "Open the chat to see the result."],
+  failed: ru
+    ? ["Агент остановился с ошибкой", "Откройте чат, чтобы посмотреть."]
+    : ["Agent stopped with an error", "Open the chat to see it."],
+  ready: ru
+    ? ["Уведомления включены", "Soviff сообщит, когда понадобитесь агенту."]
+    : ["Notifications are on", "Soviff will tell you when an agent needs you."],
+};
+
+addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data.json();
+  } catch {}
+  const [title, body] = alerts[message.kind] || [
+    "Soviff",
+    ru ? "Есть новости от агента." : "There is news from an agent.",
+  ];
+  event.waitUntil(
+    registration.showNotification(title, {
+      body,
+      icon: "/icon-192.png",
+      tag: message.thread || "soviff",
+      renotify: true,
+      data: { chat: message.thread || "" },
+    }),
+  );
+});
+
+addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const chat = event.notification.data?.chat || "";
+  event.waitUntil(
+    clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windows) => {
+        if (!windows.length)
+          return clients.openWindow(
+            chat ? "/?chat=" + encodeURIComponent(chat) : "/",
+          );
+        windows[0].postMessage({ chat });
+        return windows[0].focus();
+      }),
   );
 });
 

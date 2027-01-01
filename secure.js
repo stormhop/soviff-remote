@@ -41,6 +41,64 @@ const save = () => stored("readwrite", (store) => store.put(device, "device"));
 export async function forget() {
   device = null;
   await stored("readwrite", (store) => store.delete("device"));
+  await discard();
+  try {
+    const worker = await navigator.serviceWorker?.getRegistration();
+    await (await worker?.pushManager?.getSubscription())?.unsubscribe();
+  } catch {}
+}
+
+const cacheKey = () =>
+  crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new Uint8Array(0),
+      info: utf8.encode("Soviff saved chats"),
+    },
+    device.key,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+
+export async function remember(value) {
+  if (device?.stage !== "session") return;
+  try {
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: nonce },
+      await cacheKey(),
+      utf8.encode(JSON.stringify(value)),
+    );
+    if (device)
+      await stored("readwrite", (store) =>
+        store.put({ nonce, data }, "chats"),
+      );
+  } catch {}
+}
+
+export async function remembered() {
+  if (device?.stage !== "session") return undefined;
+  try {
+    const saved = await stored("readonly", (store) => store.get("chats"));
+    if (!saved) return undefined;
+    return JSON.parse(
+      decode.decode(
+        await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: saved.nonce },
+          await cacheKey(),
+          saved.data,
+        ),
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+export async function discard() {
+  await stored("readwrite", (store) => store.delete("chats"));
 }
 
 async function adopt(secret, patch) {
@@ -389,6 +447,7 @@ async function envelope(endpoint, path, options) {
 
 export async function remoteFetch(path, options = {}) {
   if (!device) return new Response(null, { status: 401 });
+  if (!boot) await hello();
   const endpoint = path === "/v1/commands" ? "/v2/action" : "/v2/box";
   const channel = await envelope(endpoint, path, options);
   let response;

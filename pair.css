@@ -7,6 +7,14 @@
   background: light-dark(#fdfdfe, #1d1c1a);
   color: light-dark(#252939, #ece8e1);
 }
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  :root {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top)));
+  }
+}
+body {
+  margin: 0;
+}
 main {
   box-sizing: border-box;
   display: flex;

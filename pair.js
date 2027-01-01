@@ -4,9 +4,12 @@ import {
   remoteFetch,
   deadline,
   invitationFrom,
+  remembered,
+  discard,
 } from "./secure.js";
 
 let fragment = location.hash.slice(1);
+let target = new URLSearchParams(location.search).get("chat") || "";
 history.replaceState(null, "", "/");
 window.addEventListener("hashchange", () => {
   if (location.hash) location.reload();
@@ -142,6 +145,7 @@ const messages = {
 retry.textContent = t("Retry", "Повторить");
 let step = "setup",
   running = false,
+  live = false,
   timer;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function fail(reason) {
@@ -172,6 +176,23 @@ async function post(path) {
   if (!response.ok) throw Error("network");
   return response;
 }
+async function open(saved) {
+  try {
+    const { mount } = await import("/reader.js");
+    mount(
+      (reason) => {
+        live = true;
+        if (reason === "denied") void discard();
+        fail(reason);
+      },
+      saved,
+      target,
+    );
+    target = "";
+  } catch {
+    fail("client");
+  }
+}
 async function connect() {
   if (running) return;
   running = true;
@@ -185,6 +206,13 @@ async function connect() {
       fragment = "";
       step = state.step;
       code.textContent = state.code || "";
+    }
+    if (step === "reader" && !live) {
+      const saved = await remembered();
+      if (saved) {
+        await open(saved);
+        return;
+      }
     }
     status.textContent =
       step === "pair"
@@ -240,12 +268,7 @@ async function connect() {
     }
     code.textContent = "";
     status.textContent = t("Opening Soviff…", "Открываем Soviff…");
-    try {
-      const { mount } = await import("/reader.js");
-      mount(() => fail("denied"));
-    } catch {
-      fail("client");
-    }
+    await open();
   } catch (error) {
     fail(
       Object.hasOwn(messages, error.message)
