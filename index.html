@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src 'self' https://*.trycloudflare.com wss://*.trycloudflare.com; base-uri 'none'; form-action 'none'" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/soviff.png" />
+    <title>Soviff Remote</title>
+    <script type="module" src="/pair.js"></script>
+    <link rel="modulepreload" href="/reader.js" />
+    <link rel="stylesheet" href="/pair.css" />
+    <link rel="stylesheet" href="/reader.css" />
+  </head>
+  <body>
+    <div id="reader"></div>
+    <main>
+      <h1>Soviff Remote</h1>
+      <output></output>
+      <p role="status"></p>
+      <div id="manual" hidden>
+        <label for="link"></label>
+        <input
+          id="link"
+          type="text"
+          inputmode="url"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          maxlength="2048"
+        />
+        <button id="connect" type="button" disabled></button>
+      </div>
+      <button id="retry" hidden></button>
+    </main>
+  </body>
+</html>

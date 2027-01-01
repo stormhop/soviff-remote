@@ -1,0 +1,58 @@
+:root {
+  color-scheme: light dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  overscroll-behavior: none;
+  background: light-dark(#f5f6f8, #191918);
+  color: light-dark(#24252a, #f3f1ec);
+}
+main {
+  margin: 18vh auto;
+  max-width: 22rem;
+  padding: 1.5rem;
+  text-align: center;
+}
+h1 {
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+output {
+  font-size: 2.5rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(#225ac5, #9fbaff);
+}
+p {
+  margin: 0.75rem 0;
+}
+
+#manual button,
+#retry {
+  background: light-dark(#405d8c, #90beaf);
+  color: light-dark(white, #171614);
+  border: 0;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 8px 20px;
+  font: inherit;
+}
+
+#manual label {
+  font-size: 0.9rem;
+}
+#manual input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  margin: 12px 0;
+  padding: 0 12px;
+  font: inherit;
+  border: 1px solid #878a90;
+  border-radius: 10px;
+}
+#manual button:disabled {
+  opacity: 0.6;
+}
