@@ -1,59 +1,100 @@
 const utf8 = new TextEncoder();
 const decode = new TextDecoder();
-let origin = "";
-let secret = "";
-let attempt = "";
-const storage = "soviff.secure.v2";
+const protocol = 4;
+const noteKind = 31893;
+let device = null;
 let boot = "",
   skew = 0;
-const pending = "soviff.pending.v3";
+let relays = null;
+let moving = null,
+  movedAt = 0;
 
-function storageRead(key, local = false) {
-  try {
-    return JSON.parse(
-      (local ? localStorage : sessionStorage).getItem(key) || "null",
-    );
-  } catch {
-    return null;
-  }
+function database() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("soviff-remote", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("state");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
 }
 
-function storageWrite(key, value, local = false) {
+async function stored(mode, run) {
   try {
-    const store = local ? localStorage : sessionStorage;
-    if (value) store.setItem(key, JSON.stringify(value));
-    else store.removeItem(key);
-  } catch {}
+    const db = await database();
+    try {
+      return await new Promise((resolve, reject) => {
+        const transaction = db.transaction("state", mode);
+        const request = run(transaction.objectStore("state"));
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onerror = transaction.onabort = () =>
+          reject(transaction.error);
+      });
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+const save = () => stored("readwrite", (store) => store.put(device, "device"));
+
+export async function forget() {
+  device = null;
+  await stored("readwrite", (store) => store.delete("device"));
+}
+
+async function adopt(secret, patch) {
+  const input = utf8.encode(secret);
+  device = {
+    ...device,
+    ...patch,
+    tag: new Uint8Array(await crypto.subtle.digest("SHA-256", input)),
+    key: await crypto.subtle.importKey("raw", input, "HKDF", false, [
+      "deriveKey",
+      "deriveBits",
+    ]),
+  };
 }
 
 function parseInvitation(value) {
-  let fragment = value;
   try {
-    for (let n = 0; n < 2 && fragment.includes("%"); n++)
-      fragment = decodeURIComponent(fragment);
-    let url, key;
-    if (fragment.startsWith("v3.")) {
-      const parts = fragment.split(".");
-      if (parts.length > 3) throw Error();
-      key = parts[1];
-      url =
-        parts.length === 2
-          ? location.origin
-          : atob(parts[2].replace(/-/g, "+").replace(/_/g, "/"));
-    } else {
-      [url, key] = fragment.split("|");
-    }
+    const parts = value.split(".");
     if (
-      !key ||
-      !/^[a-zA-Z0-9_-]{43}$/.test(key) ||
-      !url.startsWith("https://") ||
-      new URL(url).origin !== url
+      parts[0] !== "v4" ||
+      parts.length > 3 ||
+      !/^[a-zA-Z0-9_-]{43}$/.test(parts[1])
     )
       throw Error();
-    return { origin: url, secret: key };
+    const origin = parts[2]
+      ? atob(parts[2].replace(/-/g, "+").replace(/_/g, "/"))
+      : document.documentElement.hasAttribute("data-app")
+        ? ""
+        : location.origin;
+    if (
+      origin &&
+      (!origin.startsWith("https://") || new URL(origin).origin !== origin)
+    )
+      throw Error();
+    return { origin, secret: parts[1] };
   } catch {
     throw Error("invitation");
   }
+}
+
+export function invitationFrom(text) {
+  const link = new URL(text);
+  if (
+    link.origin !== location.origin ||
+    link.pathname !== "/" ||
+    !link.hash ||
+    link.search ||
+    link.username ||
+    link.password
+  )
+    throw Error("invitation");
+  const fragment = link.hash.slice(1);
+  parseInvitation(fragment);
+  return fragment;
 }
 
 export function deadline(ms, parent) {
@@ -68,53 +109,221 @@ export function deadline(ms, parent) {
   return controller.signal;
 }
 
-export async function hello() {
-  const r = await fetch(origin + "/v2/hello", {
+async function greet(address, signal = deadline(9000)) {
+  const response = await fetch(address + "/v2/hello", {
     credentials: "omit",
     redirect: "error",
     cache: "no-store",
-    signal: deadline(14000),
+    signal,
   });
-  if (!r.ok) throw Error("network");
-  const info = await r.json();
+  if (!response.ok) throw Error("network");
+  const info = await response.json();
   if (!info.boot || !Number.isFinite(info.time)) throw Error("network");
-  boot = info.boot;
-  skew = info.time - Date.now();
+  if (info.protocol !== protocol) throw Error("version");
+  return info;
 }
 
-export function setup(fragment) {
+function settle(address, info) {
+  boot = info.boot;
+  skew = info.time - Date.now();
+  if (device.origin === address) return;
+  device.origin = address;
+  void save();
+}
+
+async function relayList() {
+  if (relays) return relays;
+  try {
+    const response = await fetch("/relays.json");
+    relays = response.ok ? await response.json() : [];
+  } catch {
+    return [];
+  }
+  return relays;
+}
+
+async function locate() {
+  const list = await relayList();
+  if (!list.length || !device) return "";
+  const bits = (purpose, size) =>
+    crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: new Uint8Array(0),
+        info: utf8.encode("Soviff mailbox " + purpose),
+      },
+      device.key,
+      size * 8,
+    );
+  const box = [...new Uint8Array(await bits("box", 16))]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    await bits("content", 32),
+    "AES-GCM",
+    false,
+    ["decrypt"],
+  );
+  return new Promise((resolve) => {
+    let newest = { time: 0, origin: "" };
+    let left = list.length;
+    let timer = setTimeout(finish, 7000);
+    const sockets = [];
+    function finish() {
+      clearTimeout(timer);
+      for (const socket of sockets) socket.close();
+      resolve(newest.origin);
+    }
+    for (const url of list) {
+      let open = true;
+      let reading = Promise.resolve();
+      const done = () => {
+        if (!open) return;
+        open = false;
+        reading.then(() => {
+          if (!--left) finish();
+        });
+      };
+      try {
+        const socket = new WebSocket(url);
+        sockets.push(socket);
+        socket.onerror = socket.onclose = done;
+        socket.onopen = () =>
+          socket.send(
+            JSON.stringify([
+              "REQ",
+              "soviff",
+              { kinds: [noteKind], "#d": [box], limit: 5 },
+            ]),
+          );
+        socket.onmessage = (message) => {
+          let event;
+          try {
+            event = JSON.parse(message.data);
+          } catch {
+            return;
+          }
+          if (event[0] === "EOSE" || event[0] === "CLOSED") done();
+          if (event[0] !== "EVENT" || typeof event[2]?.content !== "string")
+            return;
+          reading = reading.then(async () => {
+            try {
+              const raw = Uint8Array.from(atob(event[2].content), (c) =>
+                c.charCodeAt(0),
+              );
+              const note = JSON.parse(
+                decode.decode(
+                  await crypto.subtle.decrypt(
+                    {
+                      name: "AES-GCM",
+                      iv: raw.slice(0, 12),
+                      additionalData: utf8.encode(box),
+                    },
+                    key,
+                    raw.slice(12),
+                  ),
+                ),
+              );
+              if (
+                note.time <= newest.time ||
+                new URL(note.origin).origin !== note.origin ||
+                !note.origin.startsWith("https://")
+              )
+                return;
+              if (!newest.time) {
+                clearTimeout(timer);
+                timer = setTimeout(finish, 700);
+              }
+              newest = note;
+            } catch {}
+          });
+        };
+      } catch {
+        done();
+      }
+    }
+  });
+}
+
+export async function hello() {
+  const known = device.origin;
+  const controller = new AbortController();
+  const direct = known
+    ? greet(known, deadline(9000, controller.signal)).then((info) => ({
+        address: known,
+        info,
+      }))
+    : Promise.reject(Error("network"));
+  direct.catch(() => {});
+  const search = async () => {
+    if (known)
+      await Promise.race([
+        direct.then(
+          () => {},
+          () => {},
+        ),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
+    if (controller.signal.aborted) throw Error("network");
+    const address = await locate();
+    if (!address || address === known) return direct;
+    return {
+      address,
+      info: await greet(address, deadline(9000, controller.signal)),
+    };
+  };
+  try {
+    const found = await Promise.any([direct, search()]);
+    settle(found.address, found.info);
+  } catch (error) {
+    const reasons = error.errors || [error];
+    throw Error(
+      reasons.some((reason) => reason.message === "version")
+        ? "version"
+        : "network",
+    );
+  } finally {
+    controller.abort();
+  }
+}
+
+function move() {
+  if (moving || Date.now() - movedAt < 4000) return moving;
+  moving = hello()
+    .catch(() => {})
+    .finally(() => {
+      moving = null;
+      movedAt = Date.now();
+    });
+  return moving;
+}
+
+export async function setup(fragment) {
   if (
     !globalThis.crypto?.subtle ||
     !window.isSecureContext ||
-    !crypto.randomUUID
+    !crypto.randomUUID ||
+    !globalThis.indexedDB
   )
     throw Error("unsupported");
-  const waiting = storageRead(pending);
   if (fragment) {
     const next = parseInvitation(fragment);
-    origin = next.origin;
-    secret = next.secret;
-    attempt = crypto.randomUUID();
-    storageWrite(pending, null);
-    storageWrite(storage, null);
+    device = null;
+    await adopt(next.secret, {
+      stage: "pair",
+      origin: next.origin,
+      attempt: crypto.randomUUID(),
+    });
     return { step: "pair" };
   }
-  if (waiting?.until > Date.now()) {
-    origin = waiting.origin;
-    secret = waiting.secret;
-    attempt = waiting.attempt;
-    return { step: "finish", code: waiting.code };
-  }
-  storageWrite(pending, null);
-  const saved = storageRead(storage) || storageRead(storage, true);
-  if (!saved || (saved.until && Date.now() >= saved.until)) {
-    storageWrite(storage, null);
-    storageWrite(storage, null, true);
-    throw Error("missing");
-  }
-  origin = saved.origin;
-  secret = saved.secret;
-  return { step: "reader" };
+  device = (await stored("readonly", (store) => store.get("device"))) || null;
+  if (device?.stage === "finish" && device.until > Date.now())
+    return { step: "finish", code: device.code };
+  if (device?.stage === "session") return { step: "reader" };
+  device = null;
+  throw Error("missing");
 }
 
 function iv(sequence) {
@@ -123,17 +332,14 @@ function iv(sequence) {
   return result;
 }
 async function envelope(endpoint, path, options) {
-  const input = utf8.encode(secret);
+  const { tag, key: material, attempt } = device;
   const salt = crypto.getRandomValues(new Uint8Array(32));
-  const material = await crypto.subtle.importKey("raw", input, "HKDF", false, [
-    "deriveKey",
-  ]);
   const key = await crypto.subtle.deriveKey(
     {
       name: "HKDF",
       hash: "SHA-256",
       salt,
-      info: utf8.encode("Soviff Remote v2 " + origin + endpoint),
+      info: utf8.encode("Soviff Remote v4 " + endpoint),
     },
     material,
     { name: "AES-GCM", length: 256 },
@@ -154,7 +360,7 @@ async function envelope(endpoint, path, options) {
     utf8.encode(content),
   );
   const body = new Uint8Array(64 + encrypted.byteLength);
-  body.set(new Uint8Array(await crypto.subtle.digest("SHA-256", input)));
+  body.set(tag);
   body.set(salt, 32);
   body.set(new Uint8Array(encrypted), 64);
   let seq = 0,
@@ -182,59 +388,55 @@ async function envelope(endpoint, path, options) {
 }
 
 export async function remoteFetch(path, options = {}) {
-  if (!secret) return new Response(null, { status: 401 });
+  if (!device) return new Response(null, { status: 401 });
   const endpoint = path === "/v1/commands" ? "/v2/action" : "/v2/box";
   const channel = await envelope(endpoint, path, options);
-  const response = await fetch(origin + endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
-    credentials: "omit",
-    cache: "no-store",
-    redirect: "error",
-    signal: options.signal,
-    body: channel.body,
-  });
+  let response;
+  try {
+    response = await fetch(device.origin + endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      signal: options.signal,
+      body: channel.body,
+    });
+  } catch (error) {
+    void move();
+    throw error;
+  }
   if (response.status === 401) {
     const before = boot;
     await hello();
     if (boot !== before && options.method !== "POST" && !options.rechecked)
       return remoteFetch(path, { ...options, rechecked: true });
-    if (boot === before) {
-      for (const local of [false, true])
-        if (storageRead(storage, local)?.secret === secret)
-          storageWrite(storage, null, local);
-      if (storageRead(pending)?.secret === secret) storageWrite(pending, null);
-    }
   }
-  if (!response.ok) return new Response(null, { status: response.status });
+  if (!response.ok) {
+    if (response.status > 499) void move();
+    return new Response(null, { status: response.status });
+  }
   const data = JSON.parse(await channel.open(await response.arrayBuffer()));
   if (data.key) {
-    secret = data.key;
-    if (path === "/v1/pair") {
-      storageWrite(pending, {
-        origin,
-        secret,
-        attempt,
+    if (path === "/v1/pair")
+      await adopt(data.key, {
+        stage: "finish",
         code: JSON.parse(data.body).code,
         until: Date.now() + 180000,
       });
-    }
     if (path === "/v1/pair/finish") {
-      const saved = {
-        origin,
-        secret,
-        until: data.until ? data.until - skew : 0,
-      };
-      storageWrite(pending, null);
-      storageWrite(storage, saved);
-      storageWrite(storage, data.until ? saved : null, true);
+      await adopt(data.key, { stage: "session", code: "", until: 0 });
+      navigator.storage?.persist?.().catch(() => {});
     }
+    await save();
   }
   return new Response(data.body || null, { status: data.status });
 }
 
 export function remoteSocket(path) {
-  const socket = new WebSocket("wss://" + new URL(origin).host + "/v2/stream");
+  const socket = new WebSocket(
+    "wss://" + new URL(device.origin).host + "/v2/stream",
+  );
   socket.binaryType = "arraybuffer";
   let writes = Promise.resolve();
   let size = 0;

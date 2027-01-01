@@ -1,16 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-app>
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src 'self' https://*.trycloudflare.com wss://*.trycloudflare.com; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src 'self' https://*.trycloudflare.com wss://*.trycloudflare.com wss://nos.lol wss://relay.primal.net wss://nostr.mom wss://offchain.pub wss://relay.nostr.net; base-uri 'none'; form-action 'none'" />
     <meta name="referrer" content="no-referrer" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="Soviff" />
+    <meta name="theme-color" content="#1d1c1a" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/soviff.png" />
-    <title>Soviff Remote</title>
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="icon" href="/icon-192.png" />
+    <title>Soviff</title>
     <script type="module" src="/pair.js"></script>
     <link rel="modulepreload" href="/reader.js" />
     <link rel="stylesheet" href="/pair.css" />
@@ -19,10 +27,17 @@
   <body>
     <div id="reader"></div>
     <main>
-      <h1>Soviff Remote</h1>
+      <img src="/icon-192.png" width="64" height="64" alt="" />
+      <h1>Soviff</h1>
       <output></output>
       <p role="status"></p>
+      <section id="install" hidden>
+        <ol></ol>
+        <button id="continue" type="button" class="plain"></button>
+      </section>
+      <button id="retry" type="button" hidden></button>
       <div id="manual" hidden>
+        <button id="scan" type="button" hidden></button>
         <label for="link"></label>
         <input
           id="link"
@@ -34,9 +49,13 @@
           spellcheck="false"
           maxlength="2048"
         />
-        <button id="connect" type="button" disabled></button>
+        <button id="connect" type="button" class="plain" disabled></button>
       </div>
-      <button id="retry" hidden></button>
     </main>
+    <div id="camera" hidden>
+      <video playsinline muted></video>
+      <p></p>
+      <button type="button"></button>
+    </div>
   </body>
 </html>
